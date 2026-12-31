@@ -1,6 +1,7 @@
 <?php
 // Offline: no account, no network.
 require __DIR__ . '/../modules/gateways/onepay/OnePayLite.php';
+eval('namespace WHMCS\\Database; class Capsule { static function table($n) { return new self; } function where($k, $v) { return $this; } function first() { return null; } }');
 define('WHMCS', 1);
 require __DIR__ . '/../modules/gateways/onepay/common.php';
 $n = 0;
@@ -14,5 +15,5 @@ $ok('a changed body', OnePay_Lite::verifyWebhook($body . ' ', $now, $sig($now), 
 $ok('an old webhook', OnePay_Lite::verifyWebhook($body, $now - 900, $sig($now - 900), 'evt_1', $secret) === null);
 $ok('an empty secret', OnePay_Lite::verifyWebhook($body, $now, $sig($now), 'evt_1', '') === null);
 $ok('https only', !OnePay_Lite::validBase('http://pay.example.com') && OnePay_Lite::validBase('https://app.01pay.io'));
-$ok('order id and back', onepay_invoice_from_order(['order_prefix' => 'whmcs-'], onepay_order_id(['order_prefix' => 'whmcs-'], 77, 19.99, 2)) === [77, 1999]);
+$ok('order id and back', onepay_invoice_from_order(['order_prefix' => 'whmcs-'], onepay_order_id(['order_prefix' => 'whmcs-'], 77, 19.99)) === [77, 1999, '']);
 echo "$n passed\n";

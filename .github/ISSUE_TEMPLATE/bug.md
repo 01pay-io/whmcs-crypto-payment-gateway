@@ -3,7 +3,7 @@ name: Bug
 about: Something does not work
 ---
 
-**Versions** (WHMCS, PHP, this module: 1.0.0)
+**Versions** (WHMCS, PHP, this module: 1.0.1)
 
 **What happens, and what you expected**
 
