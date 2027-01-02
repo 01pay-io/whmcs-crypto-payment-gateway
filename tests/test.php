@@ -4,6 +4,7 @@ require __DIR__ . '/../modules/gateways/onepay/OnePayLite.php';
 eval('namespace WHMCS\\Database; class Capsule { static function table($n) { return new self; } function where($k, $v) { return $this; } function first() { return null; } }');
 define('WHMCS', 1);
 require __DIR__ . '/../modules/gateways/onepay/common.php';
+require_once __DIR__ . '/../modules/gateways/onepay/OnePayOrder.php';
 $n = 0;
 $ok = function (string $name, bool $c) use (&$n) { if (!$c) { fwrite(STDERR, "FAIL $name\n"); exit(1); } $n++; };
 $secret = 'test-secret-not-real'; $now = time();
@@ -16,4 +17,8 @@ $ok('an old webhook', OnePay_Lite::verifyWebhook($body, $now - 900, $sig($now - 
 $ok('an empty secret', OnePay_Lite::verifyWebhook($body, $now, $sig($now), 'evt_1', '') === null);
 $ok('https only', !OnePay_Lite::validBase('http://pay.example.com') && OnePay_Lite::validBase('https://app.01pay.io'));
 $ok('order id and back', onepay_invoice_from_order(['order_prefix' => 'whmcs-'], onepay_order_id(['order_prefix' => 'whmcs-'], 77, 19.99)) === [77, 1999, '']);
+$ok('a price in euros goes as it is', OnePay_Order::price(49, 'EUR') === ['price_amount' => '49.000', 'price_currency' => 'EUR']);
+$ok('a price in dollars', OnePay_Order::price('19.99', 'USD') === ['amount_usd' => 19.99]);
+$ok('the rate of the shop', OnePay_Order::price(100, 'EUR', '1,08') === ['amount_usd' => 108.0]);
+$ok('an unknown currency', OnePay_Order::price(100, 'XXX') === null);
 echo "$n passed\n";

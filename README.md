@@ -9,7 +9,7 @@ A payment module for hosting, VPS, VPN and SaaS billing. Clients pay WHMCS invoi
 | | |
 |---|---|
 | Works with | WHMCS 8 |
-| Version | 1.0.1 |
+| Version | 1.1.0 |
 | Coins | USDT, USDC, BTC, ETH, SOL, BNB, TRX, LTC, DOGE and others on 24 networks |
 | Fee | 0.4% of each credited payment, no monthly cost |
 | Chargebacks | None: a confirmed crypto transfer cannot be reversed |
@@ -41,7 +41,7 @@ You need three things from the [01Pay dashboard](https://app.01pay.io):
 
 ## Store currency
 
-01Pay invoices are in dollars. If your WHMCS uses another currency, choose USD in **Convert To For Processing** and WHMCS converts the amount.
+Invoices may be in euros, zlotys, liras and more than 130 other currencies. 01Pay converts the amount at the current rate, and WHMCS records the payment in the currency of the client. You can leave **Convert To For Processing** empty.
 
 ## Good to know
 

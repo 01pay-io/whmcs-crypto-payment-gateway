@@ -18,18 +18,18 @@ function onepay_mark($invoiceId)
 function onepay_tx(array $c) { return isset($c['invoice']['id']) ? $c['invoice']['id'] : $c['id']; }
 
 /**
- * 01Pay charges in USD ("Convert To For Processing"), WHMCS records payments in the client's own currency.
+ * WHMCS records payments in the client's own currency; with "Convert To For Processing" the checkout is in another one.
  * Close to the balance means the exchange rate moved since the client opened the page: the invoice is paid in full.
  */
-function onepay_in_client_currency($invoiceId, $usd, $balance)
+function onepay_in_client_currency($invoiceId, $paid, $currency, $balance)
 {
     $inv = \WHMCS\Database\Capsule::table('tblinvoices')->where('id', (int)$invoiceId)->first();
     $client = $inv ? \WHMCS\Database\Capsule::table('tblclients')->where('id', $inv->userid)->first() : null;
     $cur = $client ? \WHMCS\Database\Capsule::table('tblcurrencies')->where('id', $client->currency)->first() : null;
-    if (!$cur || strtoupper($cur->code) === 'USD') return $usd;
-    $dollar = \WHMCS\Database\Capsule::table('tblcurrencies')->where('code', 'USD')->first();
-    if (!$dollar || (float)$dollar->rate <= 0 || (float)$cur->rate <= 0) return $balance;
-    $sum = round($usd / (float)$dollar->rate * (float)$cur->rate, 2);
+    if (!$cur || strtoupper($cur->code) === $currency) return $paid;
+    $from = \WHMCS\Database\Capsule::table('tblcurrencies')->where('code', $currency)->first();
+    if (!$from || (float)$from->rate <= 0 || (float)$cur->rate <= 0) return $balance;
+    $sum = round($paid / (float)$from->rate * (float)$cur->rate, 2);
     return $balance > 0 && abs($sum - $balance) <= max(0.02, $balance * 0.02) ? $balance : $sum;
 }
 
@@ -48,19 +48,26 @@ function onepay_invoice_from_order(array $gw, $orderId)
 
 /** Creating is idempotent per order id, so this returns the same checkout on every page view.
     The checkout for this invoice balance: the same one while it can still be paid, a fresh one after it expired. */
-function onepay_checkout_for(array $gw, $invoiceId, $amount)
+function onepay_checkout_for(array $gw, $invoiceId, $amount, $currency)
 {
     $api = onepay_api($gw);
     $sys = rtrim(\WHMCS\Config\Setting::getValue('SystemURL'), '/');
     $base = onepay_order_id($gw, $invoiceId, $amount);
+    $price = OnePay_Order::price($amount, $currency);
+    if (!$price) throw new RuntimeException('no price in ' . $currency);
     foreach (OnePay_Lite::tries(1) as $end) {
-        $c = $api->createCheckout(array(
-            'order_id' => $base . $end, 'amount_usd' => round($amount, 2),
-            'description' => mb_substr('Invoice #' . $invoiceId . ' · ' . \WHMCS\Config\Setting::getValue('CompanyName'), 0, 200, 'UTF-8'),
-            'success_url' => $sys . '/viewinvoice.php?id=' . $invoiceId . '&paymentsuccess=true',
-            'cancel_url' => $sys . '/viewinvoice.php?id=' . $invoiceId,
-            'callback_url' => $sys . '/modules/gateways/callback/onepay.php',
-        ));
+        try {
+            $c = $api->createCheckout($price + array(
+                'order_id' => $base . $end,
+                'description' => mb_substr('Invoice #' . $invoiceId . ' · ' . \WHMCS\Config\Setting::getValue('CompanyName'), 0, 200, 'UTF-8'),
+                'success_url' => $sys . '/viewinvoice.php?id=' . $invoiceId . '&paymentsuccess=true',
+                'cancel_url' => $sys . '/viewinvoice.php?id=' . $invoiceId,
+                'callback_url' => $sys . '/modules/gateways/callback/onepay.php',
+            ));
+        } catch (RuntimeException $e) {
+            if ($e->getCode() === 409) continue; // the same sum was asked in another currency earlier
+            throw $e;
+        }
         if (in_array($c['status'], array('expired', 'underpaid_closed', 'late'), true)) continue;
         // Paid and already recorded, yet the invoice asks for money again (a refund, for example): a new payment is needed.
         if (OnePay_Lite::isPaid($c) && \WHMCS\Database\Capsule::table('tblaccounts')->where('transid', onepay_tx($c))->first()) continue;
@@ -73,7 +80,7 @@ function onepay_checkout_for(array $gw, $invoiceId, $amount)
 function onepay_settle(array $gw, array $c)
 {
     if ($c['status'] === 'late') {
-        logTransaction('onepay', array('checkout' => $c['id'], 'order' => $c['order_id'], 'usd' => $c['amount_usd'], 'error' => 'The payment came after the time to pay ran out. The invoice stays unpaid; the money is in your 01Pay account.'), 'Late');
+        logTransaction('onepay', array('checkout' => $c['id'], 'order' => $c['order_id'], 'amount' => OnePay_Order::money($c), 'error' => 'The payment came after the time to pay ran out. The invoice stays unpaid; the money is in your 01Pay account.'), 'Late');
     }
     if (!OnePay_Lite::isPaid($c)) return 'not paid';
     $parsed = onepay_invoice_from_order($gw, $c['order_id']);
@@ -83,17 +90,18 @@ function onepay_settle(array $gw, array $c)
         logTransaction('onepay', array('checkout' => $c['id'], 'order' => $c['order_id'], 'error' => 'Paid for another invoice with this number. Check it by hand.'), 'Error');
         return 'not this invoice';
     }
-    if ((int)round($c['amount_usd'] * 100) !== $cents) return 'amount mismatch';
+    $currency = empty($c['price_currency']) ? 'USD' : $c['price_currency'];
+    if ((int)round((empty($c['price_currency']) ? $c['amount_usd'] : $c['price_amount']) * 100) !== $cents) return 'amount mismatch';
     $invoiceId = checkCbInvoiceID($invoiceId, 'onepay');
     $tx = onepay_tx($c);
     checkCbTransID($tx); // exits if this payment was already recorded
     $inv = localAPI('GetInvoice', array('invoiceid' => $invoiceId));
     if (!isset($inv['result']) || $inv['result'] !== 'success') return 'invoice not found';
     if ($inv['status'] === 'Paid') {
-        logTransaction('onepay', array('checkout' => $c['id'], 'invoice' => $tx, 'usd' => $cents / 100, 'error' => 'The invoice was already paid by something else. The money is in your 01Pay account: refund it or add credit by hand.'), 'Error');
+        logTransaction('onepay', array('checkout' => $c['id'], 'invoice' => $tx, 'amount' => OnePay_Order::money($c), 'error' => 'The invoice was already paid by something else. The money is in your 01Pay account: refund it or add credit by hand.'), 'Error');
         return 'already paid';
     }
-    addInvoicePayment($invoiceId, $tx, onepay_in_client_currency($invoiceId, $cents / 100, (float)(isset($inv['balance']) ? $inv['balance'] : 0)), 0, 'onepay');
+    addInvoicePayment($invoiceId, $tx, onepay_in_client_currency($invoiceId, $cents / 100, $currency, (float)(isset($inv['balance']) ? $inv['balance'] : 0)), 0, 'onepay');
     logTransaction('onepay', array('checkout' => $c['id'], 'invoice' => $tx, 'status' => $c['status']), 'Success');
     return 'paid';
 }

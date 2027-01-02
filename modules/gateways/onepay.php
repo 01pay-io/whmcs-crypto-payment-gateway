@@ -6,6 +6,7 @@
  */
 if (!defined('WHMCS')) die('This file cannot be accessed directly');
 require_once __DIR__ . '/onepay/OnePayLite.php';
+require_once __DIR__ . '/onepay/OnePayOrder.php';
 require_once __DIR__ . '/onepay/common.php';
 
 function onepay_MetaData()
@@ -26,11 +27,11 @@ function onepay_config()
 
 function onepay_link($params)
 {
-    if (strtoupper($params['currency']) !== 'USD') {
-        return '<div class="alert alert-warning">01Pay charges in USD. Set "Convert To For Processing" to USD in the gateway settings.</div>';
+    if (OnePay_Order::price(1000, $params['currency']) === null) {
+        return '<div class="alert alert-warning">01Pay does not convert ' . htmlspecialchars($params['currency'], ENT_QUOTES, 'UTF-8') . '. Set "Convert To For Processing" to USD in the gateway settings.</div>';
     }
     try {
-        $c = onepay_checkout_for($params, (int)$params['invoiceid'], (float)$params['amount']);
+        $c = onepay_checkout_for($params, (int)$params['invoiceid'], (float)$params['amount'], $params['currency']);
     } catch (Exception $e) {
         logTransaction('onepay', array('invoice' => $params['invoiceid'], 'error' => $e->getMessage()), 'Error');
         return '<div class="alert alert-danger">Crypto payments are unavailable right now. Please try again in a minute.</div>';
